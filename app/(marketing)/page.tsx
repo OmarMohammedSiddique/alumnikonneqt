@@ -16,7 +16,15 @@ import {
 } from "lucide-react";
 import { LandingIntro } from "@/components/cabin-intro/landing-intro";
 import { Jet } from "@/components/cabin-intro/jet";
+import { publicPageMetadata } from "@/lib/page-metadata";
 import styles from "./landing.module.css";
+
+export const metadata = publicPageMetadata({
+  title: "AlumniKonneQt: mentorship for Kenya Airways alumni",
+  description:
+    "Find a Mentor who understands your field, see the skills you share and make an introduction. An independent academic prototype, not a Kenya Airways product.",
+  path: "/",
+});
 
 const STEPS = [
   {

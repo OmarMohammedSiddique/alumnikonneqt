@@ -1,8 +1,14 @@
 import Link from "next/link";
 import { CookieSettingsTrigger } from "@/components/cookie-settings-trigger";
+import { publicPageMetadata } from "@/lib/page-metadata";
 import { SUPPORT_EMAIL, supportMailto } from "@/lib/site";
 
-export const metadata = { title: "Prototype privacy information - AlumniKonneQt" };
+export const metadata = publicPageMetadata({
+  title: "Prototype privacy information - AlumniKonneQt",
+  description:
+    "How the AlumniKonneQt prototype handles account and profile details, cookies and local storage, and who to contact with a question about your data.",
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   return <article className="mx-auto grid max-w-3xl gap-5 border bg-card p-5 sm:p-8">
