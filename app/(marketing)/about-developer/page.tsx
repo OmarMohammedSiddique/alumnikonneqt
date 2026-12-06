@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ExternalLink,
@@ -13,12 +12,14 @@ import { SiteHeader } from "@/components/site-header";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieSettingsTrigger } from "@/components/cookie-settings-trigger";
 import { Badge } from "@/components/ui/badge";
+import { publicPageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
+export const metadata = publicPageMetadata({
   title: "About the Developer - Omar Siddique | AlumniKonneQt",
   description:
     "Meet Omar Siddique, the software engineer and researcher who developed AlumniKonneQt as an academic capstone at Strathmore University.",
-};
+  path: "/about-developer",
+});
 
 export default function AboutDeveloperPage() {
   return (
