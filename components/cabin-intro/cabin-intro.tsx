@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { NairobiClock } from "@/components/nairobi-clock";
 import { Jet } from "./jet";
 import styles from "./cabin-intro.module.css";
+import { preloadDelay } from "@/lib/intro-timing";
 
 type Phase = "preload" | "cabin" | "lowering" | "dark" | "done";
 
@@ -18,12 +19,31 @@ const FLAP_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const IGNORED_KEYS = new Set(["Tab", "Shift", "Control", "Alt", "Meta", "CapsLock"]);
 
+// Only the first intro on a fresh page load can be timed from first paint.
+let firstMount = true;
+function preloadRemaining() {
+  const fresh = firstMount;
+  firstMount = false;
+  const navigation = performance.getEntriesByType("navigation")[0];
+  const paint = performance.getEntriesByName("first-contentful-paint")[0];
+  return preloadDelay({
+    fresh,
+    navigationPath: navigation ? new URL(navigation.name).pathname : null,
+    currentPath: window.location.pathname,
+    paintStart: paint ? paint.startTime : null,
+    now: performance.now(),
+    full: PRELOAD_MS,
+  });
+}
+
 export function CabinIntro({ onFinished }: { onFinished?: () => void }) {
   const [phase, setPhase] = useState<Phase>("preload");
   const [mounted, setMounted] = useState(true);
   const rootRef = useRef<HTMLDivElement>(null);
   const hintRef = useRef<HTMLButtonElement>(null);
   const hintTextRef = useRef<HTMLSpanElement>(null);
+  // Kept per instance so strict mode's second effect run reuses the same value.
+  const preloadDelayRef = useRef<number | null>(null);
 
   const lowerShade = useCallback(() => {
     setPhase(current => (current === "cabin" ? "lowering" : current));
@@ -40,13 +60,14 @@ export function CabinIntro({ onFinished }: { onFinished?: () => void }) {
     const step = next[phase];
     if (!step) return;
     const pace = phase !== "preload" && prefersReducedMotion() ? 0.3 : 1;
+    const delay = phase === "preload" ? (preloadDelayRef.current ??= preloadRemaining()) : step[1] * pace;
     const timer = window.setTimeout(() => {
       if (step[0]) setPhase(step[0]);
       else {
         setMounted(false);
         onFinished?.();
       }
-    }, step[1] * pace);
+    }, delay);
     return () => window.clearTimeout(timer);
   }, [phase, onFinished]);
 
