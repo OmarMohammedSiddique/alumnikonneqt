@@ -12,6 +12,10 @@ export interface BrandProps {
 
 export function Brand({ className, imageClassName, tone = "auto" }: BrandProps) {
   const imgClasses = cn("h-11 w-auto max-w-full object-contain", imageClassName);
+  // Shown at most 44px tall (about 175px wide), so request that size, not the
+  // 847px source. The logo is never the page's largest paint, so it is not
+  // preloaded.
+  const sizes = "180px";
 
   return (
     <span className={cn("inline-flex items-center whitespace-nowrap", className)}>
@@ -19,7 +23,8 @@ export function Brand({ className, imageClassName, tone = "auto" }: BrandProps) 
         <Image
           src={logoDark}
           alt=""
-          priority
+          sizes={sizes}
+          loading="eager"
           className={imgClasses}
         />
       )}
@@ -27,7 +32,8 @@ export function Brand({ className, imageClassName, tone = "auto" }: BrandProps) 
         <Image
           src={logoLight}
           alt=""
-          priority
+          sizes={sizes}
+          loading="eager"
           className={imgClasses}
         />
       )}
@@ -35,21 +41,25 @@ export function Brand({ className, imageClassName, tone = "auto" }: BrandProps) 
         <Image
           src={logoWhite}
           alt=""
+          sizes={sizes}
+          loading="eager"
           className={imgClasses}
         />
       )}
       {tone === "auto" && (
+        // Left lazy: browsers skip lazy images that are display: none, so only
+        // the logo for the active theme is downloaded.
         <>
           <Image
             src={logoLight}
             alt=""
-            priority
+            sizes={sizes}
             className={cn(imgClasses, "dark:hidden")}
           />
           <Image
             src={logoDark}
             alt=""
-            priority
+            sizes={sizes}
             className={cn(imgClasses, "hidden dark:block")}
           />
         </>

@@ -98,8 +98,8 @@ create trigger enforce_same_account_kind
 -- ---------------------------------------------------------------------------
 -- 3. Discovery offers only Mentors of the caller's kind
 -- ---------------------------------------------------------------------------
--- Same definitions as 20261105000003_system_hardening_and_indexes.sql, plus
--- the account kind condition.
+-- Same definitions as 20261124090000_private_block_helper.sql, plus the
+-- account kind condition.
 create or replace function public.match_mentors(
   query_embedding extensions.vector(384),
   match_count int default 10
@@ -142,7 +142,7 @@ as $$
     and p.is_visible
     and p.embedding is not null
     and p.id is distinct from auth.uid()
-    and not public.is_blocked_with(p.id)
+    and not private.is_blocked_with(p.id)
     and public.shares_account_kind(p.id)
   order by p.embedding <=> query_embedding
   limit least(match_count, 50)
@@ -178,7 +178,7 @@ as $$
     and p.is_visible
     and p.fts @@ websearch_to_tsquery('english', search_query)
     and p.id is distinct from auth.uid()
-    and not public.is_blocked_with(p.id)
+    and not private.is_blocked_with(p.id)
     and public.shares_account_kind(p.id)
   order by rank desc
   limit least(match_count, 50)

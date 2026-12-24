@@ -1290,7 +1290,94 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- TEST 23: fictional demo accounts and real members are kept apart (#109).
+-- TEST 23: the block helper is not an RPC (20261124090000, issue 147).
+-- 23a: no block helper is left in the exposed public schema, and the private one
+-- is closed to the anonymous role.
+do $$ begin
+  if to_regprocedure('public.is_blocked_with(uuid)') is not null then
+    raise exception 'FAIL 23a: public.is_blocked_with is still callable through the Data API';
+  end if;
+  if to_regprocedure('private.is_blocked_with(uuid)') is null then
+    raise exception 'FAIL 23a: private.is_blocked_with is missing';
+  end if;
+  if has_schema_privilege('anon', 'private', 'usage')
+     or has_function_privilege('anon', 'private.is_blocked_with(uuid)', 'execute') then
+    raise exception 'FAIL 23a: anon can reach the private block helper';
+  end if;
+  if not has_function_privilege('authenticated', 'private.is_blocked_with(uuid)', 'execute') then
+    raise exception 'FAIL 23a: signed-in policies cannot evaluate the block helper';
+  end if;
+end $$;
+
+-- 23b: the policies that hid blocked members now evaluate the private helper.
+do $$
+declare missing text;
+begin
+  select string_agg(p.polname, ', ') into missing
+  from pg_policy p
+  where p.polname in ('profiles: read visible, own, or staff',
+                      'requests: insert as mentee',
+                      'profile photos: members read')
+    and coalesce(pg_get_expr(p.polqual, p.polrelid), '')
+        || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+        not like '%private.is_blocked_with%';
+  if missing is not null then
+    raise exception 'FAIL 23b: policies no longer use the private block helper: %', missing;
+  end if;
+  if (select count(*) from pg_policy
+      where polname in ('profiles: read visible, own, or staff',
+                        'requests: insert as mentee',
+                        'profile photos: members read')) <> 3 then
+    raise exception 'FAIL 23b: a block-aware policy is missing';
+  end if;
+end $$;
+
+-- 23c: blocking still hides both members from each other after the move.
+update public.profiles set is_visible = true, member_visible = true, staff_hidden = false
+where id = '00000000-0000-0000-0000-000000000002';
+select pg_temp.impersonate('00000000-0000-0000-0000-000000000006');
+do $$ begin
+  if not exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-000000000002') then
+    raise exception 'FAIL 23c: member cannot read a visible mentor before any block';
+  end if;
+  if not exists (select 1 from public.search_mentors('Max', 10)
+                 where id = '00000000-0000-0000-0000-000000000002') then
+    raise exception 'FAIL 23c: search_mentors misses a visible mentor before any block';
+  end if;
+end $$;
+select pg_temp.reset_role();
+insert into public.blocks (blocker_id, blocked_id)
+values ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000006');
+select pg_temp.impersonate('00000000-0000-0000-0000-000000000006');
+do $$ begin
+  if exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-000000000002') then
+    raise exception 'FAIL 23c: blocked member still reads the blocker profile';
+  end if;
+  if exists (select 1 from public.search_mentors('Max', 10)
+             where id = '00000000-0000-0000-0000-000000000002') then
+    raise exception 'FAIL 23c: blocker returned by search_mentors';
+  end if;
+  begin
+    insert into public.mentorship_requests (mentee_id, mentor_id, message)
+    values (auth.uid(), '00000000-0000-0000-0000-000000000002', 'blocked request');
+    raise exception 'FAIL 23c: blocked member sent a request to the blocker';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+end $$;
+select pg_temp.impersonate('00000000-0000-0000-0000-000000000002');
+do $$ begin
+  if exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-000000000006') then
+    raise exception 'FAIL 23c: blocker still reads the blocked member profile';
+  end if;
+end $$;
+select pg_temp.reset_role();
+delete from public.blocks
+where blocker_id = '00000000-0000-0000-0000-000000000002'
+  and blocked_id = '00000000-0000-0000-0000-000000000006';
+
+-- ---------------------------------------------------------------------------
+-- TEST 24: fictional demo accounts and real members are kept apart (#109).
 -- 08 is a demo Mentee and 09 a demo Mentor (app_metadata.fictional = true);
 -- 10 is a real Mentor. 01 (Mia) is the real Mentee.
 insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, raw_app_meta_data, created_at, updated_at)
@@ -1309,18 +1396,18 @@ update public.profiles set embedding = (
   from generate_series(1, 384) i)
 where id in ('00000000-0000-0000-0000-000000000019', '00000000-0000-0000-0000-000000000020');
 
--- 22 (server side): callers with no signed-in member still see both kinds.
+-- 24 (server side): callers with no signed-in member still see both kinds.
 do $$ begin
   if (select count(*) from public.search_mentors('Kestrel', 10)) <> 2
      or (select count(*) from public.match_mentors(
            (select array_agg(case when i = 3 then 1.0 else 0.0 end)::extensions.vector(384)
             from generate_series(1, 384) i), 50)
          where id in ('00000000-0000-0000-0000-000000000019', '00000000-0000-0000-0000-000000000020')) <> 2 then
-    raise exception 'FAIL 23 (server side): discovery without a signed-in member lost an account kind';
+    raise exception 'FAIL 24 (server side): discovery without a signed-in member lost an account kind';
   end if;
 end $$;
 
--- 23a: discovery offers only Mentors of the caller's kind.
+-- 24a: discovery offers only Mentors of the caller's kind.
 select pg_temp.impersonate('00000000-0000-0000-0000-000000000001');
 do $$ begin
   if exists (select 1 from public.search_mentors('Kestrel', 10)
@@ -1329,7 +1416,7 @@ do $$ begin
            (select array_agg(case when i = 3 then 1.0 else 0.0 end)::extensions.vector(384)
             from generate_series(1, 384) i), 50)
          where id = '00000000-0000-0000-0000-000000000019') then
-    raise exception 'FAIL 23a: a real Mentee was offered a demo Mentor';
+    raise exception 'FAIL 24a: a real Mentee was offered a demo Mentor';
   end if;
   if not exists (select 1 from public.search_mentors('Kestrel', 10)
                  where id = '00000000-0000-0000-0000-000000000020')
@@ -1337,13 +1424,13 @@ do $$ begin
            (select array_agg(case when i = 3 then 1.0 else 0.0 end)::extensions.vector(384)
             from generate_series(1, 384) i), 50)
          where id = '00000000-0000-0000-0000-000000000020') then
-    raise exception 'FAIL 23a: a real Mentee was not offered a real Mentor';
+    raise exception 'FAIL 24a: a real Mentee was not offered a real Mentor';
   end if;
   if exists (select 1 from public.profiles p
              where p.id = '00000000-0000-0000-0000-000000000019' and p.same_account_kind)
      or not exists (select 1 from public.profiles p
                     where p.id = '00000000-0000-0000-0000-000000000020' and p.same_account_kind) then
-    raise exception 'FAIL 23a: same_account_kind is wrong for a real Mentee';
+    raise exception 'FAIL 24a: same_account_kind is wrong for a real Mentee';
   end if;
 end $$;
 select pg_temp.impersonate('00000000-0000-0000-0000-000000000018');
@@ -1354,7 +1441,7 @@ do $$ begin
            (select array_agg(case when i = 3 then 1.0 else 0.0 end)::extensions.vector(384)
             from generate_series(1, 384) i), 50)
          where id <> '00000000-0000-0000-0000-000000000019') then
-    raise exception 'FAIL 23a: a demo Mentee was offered a real Mentor';
+    raise exception 'FAIL 24a: a demo Mentee was offered a real Mentor';
   end if;
   if not exists (select 1 from public.search_mentors('Kestrel', 10)
                  where id = '00000000-0000-0000-0000-000000000019')
@@ -1362,26 +1449,26 @@ do $$ begin
            (select array_agg(case when i = 3 then 1.0 else 0.0 end)::extensions.vector(384)
             from generate_series(1, 384) i), 50)
          where id = '00000000-0000-0000-0000-000000000019') then
-    raise exception 'FAIL 23a: a demo Mentee was not offered a demo Mentor';
+    raise exception 'FAIL 24a: a demo Mentee was not offered a demo Mentor';
   end if;
   if not exists (select 1 from public.profiles p
                  where p.id = '00000000-0000-0000-0000-000000000019' and p.same_account_kind)
      or exists (select 1 from public.profiles p
                 where p.id = '00000000-0000-0000-0000-000000000020' and p.same_account_kind) then
-    raise exception 'FAIL 23a: same_account_kind is wrong for a demo Mentee';
+    raise exception 'FAIL 24a: same_account_kind is wrong for a demo Mentee';
   end if;
 end $$;
 
--- 23b: a request across the two kinds is refused in both directions, with
+-- 24b: a request across the two kinds is refused in both directions, with
 -- the exact message the app maps; same-kind requests still work.
 do $$ begin
   begin
     insert into public.mentorship_requests (mentee_id, mentor_id, message)
     values (auth.uid(), '00000000-0000-0000-0000-000000000020', 'demo to real');
-    raise exception 'FAIL 23b: a demo Mentee sent a request to a real Mentor';
+    raise exception 'FAIL 24b: a demo Mentee sent a request to a real Mentor';
   exception when check_violation then
     if sqlerrm <> 'demo accounts and members cannot be paired' then
-      raise exception 'FAIL 23b: unexpected refusal: %', sqlerrm;
+      raise exception 'FAIL 24b: unexpected refusal: %', sqlerrm;
     end if;
   end;
 end $$;
@@ -1392,10 +1479,10 @@ do $$ begin
   begin
     insert into public.mentorship_requests (mentee_id, mentor_id, message)
     values (auth.uid(), '00000000-0000-0000-0000-000000000019', 'real to demo');
-    raise exception 'FAIL 23b: a real Mentee sent a request to a demo Mentor';
+    raise exception 'FAIL 24b: a real Mentee sent a request to a demo Mentor';
   exception when check_violation then
     if sqlerrm <> 'demo accounts and members cannot be paired' then
-      raise exception 'FAIL 23b: unexpected refusal: %', sqlerrm;
+      raise exception 'FAIL 24b: unexpected refusal: %', sqlerrm;
     end if;
   end;
 end $$;
@@ -1403,30 +1490,30 @@ insert into public.mentorship_requests (id, mentee_id, mentor_id, message)
 values ('00000000-0000-0000-0000-0000000000e2', auth.uid(), '00000000-0000-0000-0000-000000000020', 'real to real');
 select pg_temp.reset_role();
 
--- 23c: the refusal holds for privileged callers too, on requests and connections.
+-- 24c: the refusal holds for privileged callers too, on requests and connections.
 do $$ begin
   begin
     insert into public.mentorship_requests (mentee_id, mentor_id, message)
     values ('00000000-0000-0000-0000-000000000018', '00000000-0000-0000-0000-000000000020', 'as postgres');
-    raise exception 'FAIL 23c: postgres created a cross request';
+    raise exception 'FAIL 24c: postgres created a cross request';
   exception when check_violation then null;
   end;
   begin
     insert into public.connections (request_id, mentee_id, mentor_id)
     values ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-000000000001',
             '00000000-0000-0000-0000-000000000019');
-    raise exception 'FAIL 23c: postgres created a cross connection';
+    raise exception 'FAIL 24c: postgres created a cross connection';
   exception when check_violation then null;
   end;
   begin
     update public.mentorship_requests set mentor_id = '00000000-0000-0000-0000-000000000019'
     where id = '00000000-0000-0000-0000-0000000000e2';
-    raise exception 'FAIL 23c: a request was moved across the two kinds';
+    raise exception 'FAIL 24c: a request was moved across the two kinds';
   exception when check_violation then null;
   end;
 end $$;
 
--- 23d: same-kind acceptance creates the connection for both kinds.
+-- 24d: same-kind acceptance creates the connection for both kinds.
 select pg_temp.impersonate('00000000-0000-0000-0000-000000000019');
 select public.respond_to_request('00000000-0000-0000-0000-0000000000e1', true);
 select pg_temp.impersonate('00000000-0000-0000-0000-000000000020');
@@ -1435,11 +1522,11 @@ select pg_temp.reset_role();
 do $$ begin
   if not exists (select 1 from public.connections where request_id = '00000000-0000-0000-0000-0000000000e1')
      or not exists (select 1 from public.connections where request_id = '00000000-0000-0000-0000-0000000000e2') then
-    raise exception 'FAIL 23d: a same-kind acceptance did not create a connection';
+    raise exception 'FAIL 24d: a same-kind acceptance did not create a connection';
   end if;
 end $$;
 
--- 23e: a cross request created before the migration cannot be accepted, and
+-- 24e: a cross request created before the migration cannot be accepted, and
 -- can still be declined. The trigger is switched off only to plant the fixture.
 alter table public.mentorship_requests disable trigger enforce_same_account_kind;
 insert into public.mentorship_requests (id, mentee_id, mentor_id, message)
@@ -1450,10 +1537,10 @@ select pg_temp.impersonate('00000000-0000-0000-0000-000000000019');
 do $$ begin
   begin
     perform public.respond_to_request('00000000-0000-0000-0000-0000000000e3', true);
-    raise exception 'FAIL 23e: a legacy cross request was accepted';
+    raise exception 'FAIL 24e: a legacy cross request was accepted';
   exception when check_violation then
     if sqlerrm <> 'demo accounts and members cannot be paired' then
-      raise exception 'FAIL 23e: unexpected refusal: %', sqlerrm;
+      raise exception 'FAIL 24e: unexpected refusal: %', sqlerrm;
     end if;
   end;
 end $$;
@@ -1463,7 +1550,7 @@ do $$ begin
       where id = '00000000-0000-0000-0000-0000000000e3') <> 'pending'
      or exists (select 1 from public.connections
                 where request_id = '00000000-0000-0000-0000-0000000000e3') then
-    raise exception 'FAIL 23e: the refused acceptance changed the request or connections';
+    raise exception 'FAIL 24e: the refused acceptance changed the request or connections';
   end if;
 end $$;
 select pg_temp.impersonate('00000000-0000-0000-0000-000000000019');
@@ -1472,17 +1559,17 @@ select pg_temp.reset_role();
 do $$ begin
   if (select status from public.mentorship_requests
       where id = '00000000-0000-0000-0000-0000000000e3') <> 'declined' then
-    raise exception 'FAIL 23e: a legacy cross request could not be declined';
+    raise exception 'FAIL 24e: a legacy cross request could not be declined';
   end if;
 end $$;
 
--- 23f: clients cannot call the raw marker lookup, and anonymous callers
+-- 24f: clients cannot call the raw marker lookup, and anonymous callers
 -- cannot compare account kinds.
 do $$ begin
   if has_function_privilege('authenticated', 'public.is_fictional_account(uuid)', 'execute')
      or has_function_privilege('anon', 'public.is_fictional_account(uuid)', 'execute')
      or has_function_privilege('anon', 'public.shares_account_kind(uuid)', 'execute') then
-    raise exception 'FAIL 23f: a client role can execute an account kind helper';
+    raise exception 'FAIL 24f: a client role can execute an account kind helper';
   end if;
 end $$;
 
