@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NairobiClock } from "@/components/nairobi-clock";
+import { Jet } from "./jet";
 import styles from "./cabin-intro.module.css";
+import { preloadDelay } from "@/lib/intro-timing";
 
 type Phase = "preload" | "cabin" | "lowering" | "dark" | "done";
 
@@ -17,12 +19,31 @@ const FLAP_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const IGNORED_KEYS = new Set(["Tab", "Shift", "Control", "Alt", "Meta", "CapsLock"]);
 
+// Only the first intro on a fresh page load can be timed from first paint.
+let firstMount = true;
+function preloadRemaining() {
+  const fresh = firstMount;
+  firstMount = false;
+  const navigation = performance.getEntriesByType("navigation")[0];
+  const paint = performance.getEntriesByName("first-contentful-paint")[0];
+  return preloadDelay({
+    fresh,
+    navigationPath: navigation ? new URL(navigation.name).pathname : null,
+    currentPath: window.location.pathname,
+    paintStart: paint ? paint.startTime : null,
+    now: performance.now(),
+    full: PRELOAD_MS,
+  });
+}
+
 export function CabinIntro({ onFinished }: { onFinished?: () => void }) {
   const [phase, setPhase] = useState<Phase>("preload");
   const [mounted, setMounted] = useState(true);
   const rootRef = useRef<HTMLDivElement>(null);
   const hintRef = useRef<HTMLButtonElement>(null);
   const hintTextRef = useRef<HTMLSpanElement>(null);
+  // Kept per instance so strict mode's second effect run reuses the same value.
+  const preloadDelayRef = useRef<number | null>(null);
 
   const lowerShade = useCallback(() => {
     setPhase(current => (current === "cabin" ? "lowering" : current));
@@ -39,13 +60,14 @@ export function CabinIntro({ onFinished }: { onFinished?: () => void }) {
     const step = next[phase];
     if (!step) return;
     const pace = phase !== "preload" && prefersReducedMotion() ? 0.3 : 1;
+    const delay = phase === "preload" ? (preloadDelayRef.current ??= preloadRemaining()) : step[1] * pace;
     const timer = window.setTimeout(() => {
       if (step[0]) setPhase(step[0]);
       else {
         setMounted(false);
         onFinished?.();
       }
-    }, step[1] * pace);
+    }, delay);
     return () => window.clearTimeout(timer);
   }, [phase, onFinished]);
 
@@ -130,15 +152,7 @@ export function CabinIntro({ onFinished }: { onFinished?: () => void }) {
           <div className={styles.plane}>
             <span className={styles.jet}>
               <span className={styles.trail} />
-              <svg viewBox="0 0 120 40" focusable="false">
-                <path d="M9 19 3 3h9l17 15z" fill="#ED1C24" />
-                <path d="M7 22 1 27h9l9-5z" fill="#d5dde6" />
-                <path d="M6 21c0-2 3-3 8-3l80-2c12 0 20 3 23 6-3 3-11 5-22 5H15c-6 0-9-3-9-6z" fill="#fff" />
-                <path d="M8 23c2 3 4 4 8 4h80c10 0 17-2 21-5-6 2-13 3-22 3H16c-4 0-6-1-8-2z" fill="#c9d3de" />
-                <path d="M104 18.5c3 .4 6 1.200 8 2.300l-9 .2z" fill="#22344a" />
-                <path d="M52 23 37 37h9l26-14z" fill="#e3e9f0" />
-                <rect x="50" y="27" width="13" height="5.500" rx="2.700" fill="#b9c4d0" />
-              </svg>
+              <Jet />
             </span>
           </div>
           <div className={styles.shade} />

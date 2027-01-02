@@ -199,6 +199,25 @@ try {
     await second.page.getByRole('button', { name: 'Accept', exact: true }).click();
     for (let i = 0; i < 100 && ok(await admin.from('connections').select('id'), 'Connection').length === 0; i++) await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(ok(await admin.from('connections').select('id'), 'Connection count').length, 1, 'Fixture connection was not created');
+    // Mentorship plan (#187): scan the empty plan with its example objectives
+    // first, then fill it in so badges, progress bars and milestone controls
+    // are scanned in the main pass below.
+    for (const theme of THEMES) {
+      await setTheme(member.page, theme);
+      await member.page.goto(app.origin + '/requests');
+      await scan(member.page, { path: '/requests', theme, account: 'member', state: 'empty mentorship plan' });
+    }
+    const [connection] = ok(await admin.from('connections').select('id'), 'Fixture connection');
+    const objective = ok(await admin.from('mentorship_objectives')
+      .insert({ connection_id: connection.id, title: 'Move into a backend engineering role' }).select('id').single(), 'Fixture objective');
+    const pastDate = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+    const milestones = ok(await admin.from('mentorship_milestones').insert([
+      { objective_id: objective.id, connection_id: connection.id, title: 'Finish a PostgreSQL course', target_date: pastDate },
+      { objective_id: objective.id, connection_id: connection.id, title: 'Build a small API project', target_date: pastDate },
+      { objective_id: objective.id, connection_id: connection.id, title: 'Practise a technical interview' },
+    ]).select('id, title'), 'Fixture milestones');
+    const finished = milestones.find(item => item.title === 'Finish a PostgreSQL course');
+    ok(await admin.from('mentorship_milestones').update({ completed_at: new Date().toISOString() }).eq('id', finished.id), 'Fixture milestone done');
 
     for (const theme of THEMES) {
       await setTheme(member.page, theme);
@@ -219,6 +238,21 @@ try {
       await setTheme(staff.page, theme);
       await visit(staff.page, '/admin', theme, 'admin');
     }
+
+    // Issue #160: the workspace phone menu opens with one Sign out button,
+    // closes with Escape and returns focus to its button.
+    await member.page.setViewportSize({ width: 320, height: 800 });
+    await member.page.goto(app.origin + '/requests');
+    const openMenu = member.page.getByRole('button', { name: 'Open navigation', exact: true });
+    await openMenu.click();
+    const closeMenu = member.page.getByRole('button', { name: 'Close navigation', exact: true });
+    assert.equal(await closeMenu.getAttribute('aria-expanded'), 'true', 'Workspace phone menu did not open');
+    assert.equal(await member.page.getByRole('button', { name: 'Sign out', exact: true }).count(), 1, 'Workspace phone menu should show one Sign out button');
+    await member.page.keyboard.press('Escape');
+    assert.equal(await openMenu.getAttribute('aria-expanded'), 'false', 'Escape did not close the workspace phone menu');
+    assert.ok(await openMenu.evaluate(node => node === document.activeElement), 'Escape did not return focus to the menu button');
+    console.log('PASS workspace phone menu: opens, one Sign out, Escape closes it and returns focus');
+    await member.page.setViewportSize({ width: 1366, height: 900 });
   }
 
   report.blocking = blocking;

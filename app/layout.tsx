@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { CookieBanner } from "@/components/cookie-banner";
 import { AnalyticsWrapper } from "@/components/analytics-wrapper";
+import { SITE_NAME, SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -15,11 +16,18 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const DESCRIPTION =
+  "Independent academic prototype for professional mentorship and networking. Inspired by Kenya Airways, not an official airline product.";
+
+// Defaults for every route. Public pages add their own canonical and share text
+// through publicPageMetadata; a canonical here would point every page at home.
 export const metadata: Metadata = {
-  title: "AlumniKonneQt",
-  description:
-    "Independent academic prototype for professional mentorship and networking. Inspired by Kenya Airways, not an official airline product.",
-  applicationName: "AlumniKonneQt",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_NAME,
+  description: DESCRIPTION,
+  applicationName: SITE_NAME,
+  openGraph: { title: SITE_NAME, description: DESCRIPTION, siteName: SITE_NAME, type: "website", locale: "en_KE" },
+  twitter: { card: "summary_large_image", title: SITE_NAME, description: DESCRIPTION },
 };
 
 export default function RootLayout({
