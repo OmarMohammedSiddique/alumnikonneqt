@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { rejectCrossOrigin } from "@/lib/request-origin";
 import { generateEmbedding, MODEL_ID } from "@/lib/embedding/embed";
 import { EmbedGuard } from "@/lib/embedding/embed-guard";
 import { generateScratchEmbeddings, SCRATCH_DIMENSIONS, SCRATCH_MODEL_ID, SCRATCH_MODEL_VERSION } from "@/lib/scratch-model";
@@ -13,7 +14,9 @@ const guard = new EmbedGuard({ maxRequests: 3 });
 let running = 0;
 const fields = "id, full_name, headline, bio, skills, industry, graduation_year, accepting_requests";
 
-export async function POST() {
+export async function POST(request: Request) {
+  const rejected = rejectCrossOrigin(request.headers);
+  if (rejected) return rejected;
   try {
     return await withRequestDeadline(compareModels, 55_000);
   } catch (reason) {
@@ -41,10 +44,11 @@ async function compareModels(signal: AbortSignal) {
   if (running >= 2) return json({ error: "Model comparison is busy. Please retry shortly." }, 503);
 
   // Request-scoped authenticated client: profile privacy and block RLS still apply.
+  // same_account_kind keeps demo accounts and real members apart (#109).
   const [own, candidates] = await Promise.all([
     supabase.from("profiles").select(fields).eq("id", user.id).single(),
     supabase.from("profiles").select(fields).eq("role", "mentor").eq("is_visible", true)
-      .neq("id", user.id).order("id").limit(51),
+      .eq("same_account_kind", true).neq("id", user.id).order("id").limit(51),
   ]);
   if (own.error || candidates.error || !own.data) {
     return json({ error: "Could not load profiles for comparison. Please retry." }, 503);

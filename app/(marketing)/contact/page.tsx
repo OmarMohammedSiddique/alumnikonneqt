@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, Send } from "lucide-react";
@@ -6,15 +5,17 @@ import mark from "@/app/icon.png";
 import { PrototypeNotice } from "@/components/brand";
 import { CookieSettingsTrigger } from "@/components/cookie-settings-trigger";
 import { SiteHeader } from "@/components/site-header";
+import { publicPageMetadata } from "@/lib/page-metadata";
 import { SUPPORT_EMAIL, supportMailto } from "@/lib/site";
 import { CopyAddress } from "./copy-address";
 import styles from "./contact.module.css";
 
-export const metadata: Metadata = {
+export const metadata = publicPageMetadata({
   title: "Contact and support - AlumniKonneQt",
   description:
     "Write to the AlumniKonneQt support desk about your account, the mentorship workspace, your data or the research behind this academic prototype.",
-};
+  path: "/contact",
+});
 
 // Each lane opens the same inbox with a subject line, so messages arrive sorted.
 const LANES = [
